@@ -20,9 +20,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 import corner_bot as cb
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-W, H = 800, 740      # controls sit in a 440 px column on the left; the picture shows on the right
-COL_CX = 220
+HERE = cb.HERE  # the bot's folder, or the folder holding MagicPopBot.exe
+H = 740
+COL_CX = 220         # centre of the 440 px controls column
 
 C = {
     "bg": "#151026",
@@ -68,6 +68,11 @@ def find_background():
         if hits:
             return hits[0]
     return None
+
+
+BG_PATH = find_background()
+# With a picture the window widens so it shows beside the controls column.
+W = 800 if BG_PATH else 440
 
 
 def build_background(path):
@@ -146,6 +151,9 @@ class App:
 
         self.root = tk.Tk()
         self.root.title("Magic Pop Bot")
+        icon = os.path.join(os.path.dirname(cb.TEMPLATE_DIR), "icon.ico")
+        if os.path.exists(icon):
+            self.root.iconbitmap(icon)
         self.root.configure(bg=C["bg"])
         self.root.geometry(f"{W}x{H}")
         self.root.resizable(False, False)
@@ -169,7 +177,7 @@ class App:
     def build(self):
         self.cv = tk.Canvas(self.root, width=W, height=H, highlightthickness=0, bd=0, bg=C["bg"])
         self.cv.pack()
-        self.bg_image = build_background(find_background())  # keep a reference or Tk drops it
+        self.bg_image = build_background(BG_PATH)  # keep a reference or Tk drops it
         self.cv.create_image(0, 0, image=self.bg_image, anchor="nw")
 
         # title

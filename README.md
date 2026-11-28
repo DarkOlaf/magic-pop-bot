@@ -1,4 +1,21 @@
-# Fantage bubble mini-game bot
+# Magic Pop Bot
+
+Auto-farmer for the Magic Pop mini game in Fantage Project.
+
+## Download (no Python needed)
+
+1. Go to **[Releases](../../releases/latest)** and download `MagicPopBot.exe`.
+2. Double-click it. Windows may say *"Windows protected your PC"* because the exe
+   isn't signed: click **More info → Run anyway**. Some antivirus programs also
+   flag bots that press keys and click for you.
+3. In Fantage, turn on **Settings → Interface → Move with WASD**, and keep the
+   browser zoom at 100%.
+4. Open Magic Pop's room or start screen and press **Start** (or **G**).
+
+Settings are saved in `corner_bot_config.json` next to the exe. To add a background,
+put a picture named `background.png`, `.jpg` or `.webp` next to the exe.
+
+To build the exe yourself, run `.\build_exe.ps1`.
 
 ## The window (easiest)
 

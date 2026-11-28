@@ -53,8 +53,14 @@ SPACE_INTERVAL = 0.04       # gap between casts (hold + gap = ~12 casts a second
 CHECK_INTERVAL = 0.5        # how often to look at the screen during a round
 CLICK_SETTLE = 1.5          # wait after a click for the next screen to load
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-TEMPLATE_DIR = os.path.join(HERE, "templates")
+if getattr(sys, "frozen", False):
+    # Running as MagicPopBot.exe: button pictures are unpacked into a temp
+    # folder, but settings should live next to the exe so they're kept.
+    HERE = os.path.dirname(sys.executable)
+    TEMPLATE_DIR = os.path.join(sys._MEIPASS, "templates")
+else:
+    HERE = os.path.dirname(os.path.abspath(__file__))
+    TEMPLATE_DIR = os.path.join(HERE, "templates")
 CONFIG_PATH = os.path.join(HERE, "corner_bot_config.json")
 
 # Button pictures and how closely the screen must match them (1.0 = identical).
