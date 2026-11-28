@@ -1,0 +1,17 @@
+# Python cache
+__pycache__/
+*.pyc
+
+# Personal settings (screen scale, chosen hotkey)
+corner_bot_config.json
+bubble_bot_config.json
+
+# Screenshots and test output (show other players' avatars and names)
+shots/
+sample*.png
+live_*.png
+*_detected.png
+*_mask.png
+
+# Background picture: add your own as background.png / .jpg / .webp
+background.*
