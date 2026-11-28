@@ -1,28 +1,31 @@
 """
-Window for the Magic Pop bot (corner_bot.py).
+Magic Pop Bot window (v1.1).
 
-Start it with "Start Magic Pop Bot.bat", or:  python bot_gui.py
+Start it with MagicPopBot.exe, "Start Magic Pop Bot.bat", or:  python bot_gui.py
+
+The bot plays in its own game window (see browser_bot.py), so there's no
+hotkey: Start Bot farms, Stop Bot hands the game to you.
 
 The background is whatever image is saved as background.png / .jpg / .webp
-next to this file. Replace that file to change it, or delete it for a plain
-dark background.
+next to this file (or the exe). Without one, the window is plain dark.
 """
 
 import glob
 import os
 import queue
-import threading
 import time
 import tkinter as tk
 
-import keyboard
 from PIL import Image, ImageDraw, ImageFilter, ImageTk
 
 import corner_bot as cb
+import game_audio
+import winutil
+from browser_bot import PROFILE_DIR, BrowserBot
 
 HERE = cb.HERE  # the bot's folder, or the folder holding MagicPopBot.exe
 H = 740
-COL_CX = 220         # centre of the 440 px controls column
+COL_CX = 220    # centre of the 440 px controls column
 
 C = {
     "bg": "#151026",
@@ -35,31 +38,39 @@ C = {
     "accent_hi": "#c084fc",
     "green": "#34d399",
     "amber": "#fbbf24",
+    "blue": "#60a5fa",
     "red": "#f87171",
     "log_bg": "#120d22",
 }
 FONT = "Segoe UI"
 
-# Keys the bot presses by itself: using one as the hotkey would make the bot pause itself.
-RESERVED = {cb.MOVE_KEY, "space"}
-
 # Which part of the background picture to keep when it's cropped to the window
-# (0 = left/top edge, 1 = right/bottom edge).
 FOCUS_X, FOCUS_Y = 0.70, 0.35
 
 # Frosted-glass panels: (x0, y0, x1, y1, corner radius, darkness 0-255)
 PANELS = [
     (20, 16, 420, 78, 14, 150),     # title
     (20, 92, 420, 264, 14, 165),    # status
-    (20, 364, 420, 522, 14, 165),   # hotkey
+    (20, 394, 420, 522, 14, 165),   # how it works
     (20, 536, 420, 700, 14, 175),   # activity log
     (20, 708, 420, 734, 10, 165),   # footer
 ]
-STAT_BOXES = [(36, 176, 223, 248), (233, 176, 404, 248)]
+STAT_BOXES = [(36, 176, 150, 248), (160, 176, 280, 248), (290, 176, 404, 248)]
 
+STATES = {  # bot state -> (dot colour, headline)
+    "closed": ("faint", "Ready"),
+    "opening": ("amber", "Opening the game…"),
+    "idle": ("amber", "Stopped: your turn to play"),
+    "farming": ("green", "Farming"),
+    "playing": ("green", "Farming: in a round"),
+    "login": ("blue", "Log in needed"),
+    "lost": ("amber", "Go to the Magic Pop room"),
+    "error": ("red", "Something went wrong"),
+}
 
-def pretty_key(key):
-    return " + ".join(part.upper() if len(part) <= 3 else part.title() for part in key.split("+"))
+HOW_IT_WORKS = ("The bot plays in its own game window, hidden off-screen, so you can keep "
+                "using your PC or minimize this window.\n\n"
+                "Press Stop Bot any time to take over and play yourself.")
 
 
 def find_background():
@@ -113,6 +124,13 @@ def round_rect(cv, x0, y0, x1, y1, r, **kw):
     return cv.create_polygon(pts, smooth=True, **kw)
 
 
+def fmt_duration(seconds):
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}h {m:02d}m" if h else f"{m}m {s:02d}s"
+
+
 class CanvasButton:
     """Rounded button drawn on the canvas, with a hover colour."""
 
@@ -143,11 +161,12 @@ class CanvasButton:
 
 class App:
     def __init__(self):
+        winutil.set_process_app_id()  # share one taskbar button with the game window
         self.logs = queue.Queue()
-        self.bot = cb.Bot(log=lambda msg: self.logs.put(str(msg)))
-        self.hotkey_handle = None
-        self.capturing = False
-        self.worker = None
+        self.bot = BrowserBot(log=lambda msg: self.logs.put(str(msg)))
+        self.cfg = cb.load_config()
+        self.muted = bool(self.cfg.get("game_muted", False))
+        self._last_mute = 0.0
 
         self.root = tk.Tk()
         self.root.title("Magic Pop Bot")
@@ -160,9 +179,7 @@ class App:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.build()
-        self.bind_hotkey(self.bot.toggle_key)
-        self.start_worker()
-        self.log("Ready. Open Magic Pop's room or start screen, then press Start.")
+        self.log("Ready. Press Start Bot to begin farming.")
         self.poll()
 
     # ------------------------------------------------------------------ layout
@@ -186,28 +203,28 @@ class App:
         self.text(67, 61, "Fantage auto-farmer", size=9, fill=C["muted"])
 
         # status
-        self.dot = self.cv.create_oval(38, 114, 50, 126, fill=C["amber"], outline="")
-        self.status_txt = self.text(60, 120, "Paused", size=14, weight="bold")
+        self.dot = self.cv.create_oval(38, 114, 50, 126, fill=C["faint"], outline="")
+        self.status_txt = self.text(60, 120, "Ready", size=14, weight="bold")
         self.activity_txt = self.text(38, 150, "", fill=C["muted"], width=364)
-        self.rounds_txt = self.text(50, 200, "0", size=16, weight="bold")
-        self.text(50, 230, "Rounds played", size=8, fill=C["muted"])
-        self.casts_txt = self.text(247, 200, "0", size=16, weight="bold")
-        self.text(247, 230, "Spells cast", size=8, fill=C["muted"])
+        self.rounds_txt = self.text(48, 200, "0", size=16, weight="bold")
+        self.text(48, 230, "Rounds played", size=8, fill=C["muted"])
+        self.casts_txt = self.text(172, 200, "0", size=16, weight="bold")
+        self.text(172, 230, "Spells cast", size=8, fill=C["muted"])
+        self.time_txt = self.text(302, 200, "0m 00s", size=16, weight="bold")
+        self.text(302, 230, "Farming time", size=8, fill=C["muted"])
 
-        # start / pause
-        self.main_btn = CanvasButton(self.cv, (20, 278, 420, 330), "▶   Start", self.toggle_bot,
+        # buttons
+        self.main_btn = CanvasButton(self.cv, (20, 278, 420, 330), "▶   Start Bot", self.on_main,
                                      C["accent"], C["accent_hi"], (FONT, 13, "bold"))
-        self.hint_txt = self.text(COL_CX, 346, "", size=9, anchor="center", shadow=True)
+        self.game_btn = CanvasButton(self.cv, (20, 340, 290, 380), "Open game to play yourself",
+                                     self.on_game_button, C["card_hi"], C["line"], (FONT, 10, "bold"),
+                                     radius=10)
+        self.mute_btn = CanvasButton(self.cv, (300, 340, 420, 380), "", self.on_mute,
+                                     C["card_hi"], C["line"], (FONT, 10, "bold"), radius=10)
 
-        # hotkey
-        self.text(38, 388, "Start / Pause hotkey", size=10, weight="bold")
-        self.text(38, 410, "Works even while the game window is focused.", fill=C["muted"])
-        self.keycap = round_rect(self.cv, 36, 430, 196, 474, 10, fill=C["card_hi"],
-                                 outline=C["line"], width=2)
-        self.keycap_txt = self.text(116, 452, "", size=13, weight="bold", anchor="center")
-        self.change_btn = CanvasButton(self.cv, (316, 434, 404, 470), "Change", self.start_capture,
-                                       C["card_hi"], C["line"], (FONT, 10, "bold"), radius=10)
-        self.key_msg = self.text(38, 498, "", fill=C["muted"], width=364)
+        # how it works
+        self.text(38, 416, "How it works", size=10, weight="bold")
+        self.text(38, 438, HOW_IT_WORKS, fill=C["muted"], width=364, anchor="nw")
 
         # activity log
         self.text(36, 554, "Activity", weight="bold", fill=C["muted"])
@@ -218,80 +235,32 @@ class App:
         self.cv.create_window(32, 570, window=self.log_box, anchor="nw", width=376, height=118)
 
         # footer
-        self.text(COL_CX, 721, "Emergency stop: slam the mouse into the screen's top-left corner",
+        self.text(COL_CX, 721, "Closing this window also closes the game window",
                   size=8, fill=C["faint"], anchor="center")
 
-        self.update_keycap()
-
-    # ------------------------------------------------------------------ bot control
-    def start_worker(self):
-        self.bot.quit.clear()
-        self.worker = threading.Thread(target=self.bot._safe_loop, daemon=True)
-        self.worker.start()
-
-    def toggle_bot(self):
-        if self.capturing:
-            return
-        if self.worker is None or not self.worker.is_alive():  # restarted after an emergency stop
-            self.bot.running.clear()
-            self.start_worker()
-        self.bot.toggle()
-
-    def bind_hotkey(self, key):
-        if self.hotkey_handle is not None:
-            keyboard.remove_hotkey(self.hotkey_handle)
-            self.hotkey_handle = None
-        self.hotkey_handle = keyboard.add_hotkey(key, lambda: self.root.after(0, self.toggle_bot))
-
-    # ------------------------------------------------------------------ hotkey picker
-    def start_capture(self):
-        if self.capturing:
-            return
-        if self.bot.running.is_set():
-            self.bot.toggle()  # pause first, or the bot's own Space/D presses would be recorded
-        self.capturing = True
-        if self.hotkey_handle is not None:
-            keyboard.remove_hotkey(self.hotkey_handle)
-            self.hotkey_handle = None
-        self.cv.itemconfig(self.keycap_txt, text="Press a key…", fill=C["accent_hi"])
-        self.cv.itemconfig(self.keycap, outline=C["accent"])
-        self.cv.itemconfig(self.key_msg, fill=C["muted"],
-                           text="Press the key (or combo like Ctrl+G) you want. Esc cancels.")
-
-        def wait_for_key():
-            key = keyboard.read_hotkey(suppress=False)
-            self.root.after(0, self.finish_capture, key)
-
-        threading.Thread(target=wait_for_key, daemon=True).start()
-
-    def finish_capture(self, key):
-        self.capturing = False
-        key = (key or "").strip().lower()
-        if key in ("", "esc"):
-            self.cv.itemconfig(self.key_msg, text="Cancelled. Hotkey unchanged.", fill=C["muted"])
-        elif key in RESERVED:
-            self.cv.itemconfig(self.key_msg, fill=C["red"],
-                               text=f"{pretty_key(key)} can't be used: the bot presses it "
-                                    "while playing and would pause itself.")
+    # ------------------------------------------------------------------ actions
+    def on_main(self):
+        if self.bot.farming:
+            self.bot.stop()
         else:
-            try:
-                self.bind_hotkey(key)
-            except Exception as exc:  # unknown key name
-                self.cv.itemconfig(self.key_msg, text=f"Couldn't use that key ({exc}).", fill=C["red"])
-            else:
-                self.bot.toggle_key = key
-                self.bot.cfg["toggle_key"] = key
-                cb.save_config(self.bot.cfg)
-                self.cv.itemconfig(self.key_msg, fill=C["green"],
-                                   text=f"Saved. Press {pretty_key(key)} to start or pause.")
-                self.log(f"Hotkey set to {pretty_key(key)}.")
-        if self.hotkey_handle is None:
-            self.bind_hotkey(self.bot.toggle_key)
-        self.update_keycap()
+            self.bot.start()
 
-    def update_keycap(self):
-        self.cv.itemconfig(self.keycap_txt, text=pretty_key(self.bot.toggle_key), fill=C["text"])
-        self.cv.itemconfig(self.keycap, outline=C["line"])
+    def on_mute(self):
+        self.muted = not self.muted
+        self.cfg["game_muted"] = self.muted
+        cb.save_config(self.cfg)
+        self.apply_mute()
+        self.log("Game sound muted." if self.muted else "Game sound on.")
+
+    def apply_mute(self):
+        game_audio.apply_mute(self.muted, PROFILE_DIR)
+        self._last_mute = time.time()
+
+    def on_game_button(self):
+        if not self.bot.window_open:
+            self.bot.open_game()
+        else:
+            self.bot.show(not self.bot.visible)
 
     # ------------------------------------------------------------------ updates
     def log(self, msg):
@@ -312,37 +281,42 @@ class App:
                 self.log_box.see("end")
                 self.cv.itemconfig(self.activity_txt, text=line.strip())
 
-        stopped = self.worker is None or not self.worker.is_alive()
-        running = self.bot.running.is_set() and not stopped
-        if stopped:
-            color, text, btn = C["red"], "Stopped", "▶   Restart"
-        elif running:
-            color, text, btn = C["green"], "Running", "❚❚   Pause"
-        else:
-            color, text, btn = C["amber"], "Paused", "▶   Start"
-        self.cv.itemconfig(self.dot, fill=color)
-        self.cv.itemconfig(self.status_txt, text=text)
-        self.main_btn.set_text(btn)
-        if running:
+        bot = self.bot
+        state = bot.state if bot.window_open or bot.state == "error" else "closed"
+        color, headline = STATES.get(state, STATES["closed"])
+        self.cv.itemconfig(self.dot, fill=C[color])
+        self.cv.itemconfig(self.status_txt, text=headline)
+
+        if bot.farming:
+            self.main_btn.set_text("■   Stop Bot")
             self.main_btn.set_colors(C["card_hi"], C["line"])
         else:
+            self.main_btn.set_text("▶   Start Bot")
             self.main_btn.set_colors(C["accent"], C["accent_hi"])
-        self.cv.itemconfig(self.hint_txt, text=f"or press {pretty_key(self.bot.toggle_key)} anywhere")
-        self.cv.itemconfig(self.rounds_txt, text=str(self.bot.rounds))
-        self.cv.itemconfig(self.casts_txt, text=f"{self.bot.total_casts:,}")
+
+        if not bot.window_open:
+            self.game_btn.set_text("Open game to play yourself")
+        else:
+            self.game_btn.set_text("Hide game window" if bot.visible else "Show game window")
+
+        self.mute_btn.set_text("🔊  Unmute" if self.muted else "🔇  Mute")
+        # The game's mixer entry only appears once it makes a sound (and is new after
+        # each restart), so keep re-applying the choice every couple of seconds.
+        if bot.window_open and time.time() - self._last_mute > 2:
+            self.apply_mute()
+
+        self.cv.itemconfig(self.rounds_txt, text=str(bot.rounds))
+        self.cv.itemconfig(self.casts_txt, text=f"{bot.total_casts:,}")
+        if bot.farm_started and bot.farming:
+            self._farm_total = getattr(self, "_farm_base", 0) + time.time() - bot.farm_started
+        elif getattr(self, "_farm_total", None) is not None:
+            self._farm_base = self._farm_total
+        self.cv.itemconfig(self.time_txt, text=fmt_duration(getattr(self, "_farm_total", 0)))
         self.root.after(150, self.poll)
 
     def on_close(self):
-        self.bot.running.clear()
-        self.bot.quit.set()
-        try:
-            keyboard.unhook_all()
-        except Exception:
-            pass
-        if self.worker is not None:
-            self.worker.join(timeout=2)
-        cb.key_up(cb.MOVE_KEY)
-        cb.key_up("space")
+        self.bot.close()
+        self.bot.join(timeout=8)
         self.root.destroy()
 
     def run(self):

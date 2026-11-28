@@ -71,6 +71,7 @@ BUTTONS = {
     "play": 0.80,    # Magic Pop start screen
     "sign": 0.72,    # Magic Pop sign in the room
     "jar": 0.72,     # Magic Pop jar in the room
+    "score": 0.80,   # SCORE badge: only visible while a round is on screen
 }
 MENU_ORDER = ["exit", "close", "yes", "play", "sign", "jar"]
 SCALES = [1.0, 0.9, 1.1, 0.8, 1.25, 0.75, 1.5, 0.67, 1.75, 2.0, 0.5]
